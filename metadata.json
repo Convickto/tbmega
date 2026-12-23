@@ -1,0 +1,6 @@
+{
+  "name": "Bolão Mega da Virada",
+  "description": "Checklist simples e à prova de erros para organizar participantes, cotas e pagamentos do bolão da empresa da Mega da Virada direto no navegador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
