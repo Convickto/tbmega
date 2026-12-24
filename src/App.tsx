@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AddParticipantBar } from './components/AddParticipantBar';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ExportPreviewModal } from './components/ExportPreviewModal';
 import { HeroHeader } from './components/HeroHeader';
@@ -8,11 +10,25 @@ import { ShareModal } from './components/ShareModal';
 import { SummaryStrip } from './components/SummaryStrip';
 import { UndoToast } from './components/UndoToast';
 import { UtilityBar } from './components/UtilityBar';
+import { auth } from './lib/firebase';
+import {
+  checkIsAdminUser,
+  clearAllParticipantDocs,
+  createParticipantDoc,
+  createParticipantsBulk,
+  deleteParticipantDoc,
+  resetAllParticipantStatuses,
+  savePoolConfig,
+  seedInitialPoolToFirestore,
+  subscribeParticipants,
+  subscribePoolConfig,
+  updateParticipantFields,
+} from './services/poolService';
 import type {
   FilterMode,
   Participant,
   PaymentStatus,
-  PoolState,
+  PoolConfig,
   SortMode,
 } from './types/pool';
 import { downloadReportPdf, shareReportPdf } from './utils/exportReport';
@@ -23,12 +39,12 @@ import {
   filterAndSortParticipants,
 } from './utils/poolMath';
 import { buildReportFilename } from './utils/reportLayout';
-import { createId, loadPoolState, savePoolState } from './utils/storage';
 
-interface DeletedSnapshot {
-  participant: Participant;
-  index: number;
-}
+const DEFAULT_POOL_CONFIG: PoolConfig = {
+  title: 'Bolão Mega da Virada da Empresa',
+  drawYear: '2026',
+  quotaValue: 20,
+};
 
 interface ToastState {
   message: string;
@@ -36,7 +52,19 @@ interface ToastState {
 }
 
 export default function App() {
-  const [poolState, setPoolState] = useState<PoolState>(() => loadPoolState());
+  const [poolConfig, setPoolConfig] = useState<PoolConfig>(DEFAULT_POOL_CONFIG);
+  const [poolExists, setPoolExists] = useState(false);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [participantsLoaded, setParticipantsLoaded] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<'loading' | 'live' | 'error'>('loading');
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+
   const [filter, setFilter] = useState<FilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('order');
@@ -47,12 +75,82 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const lastDeletedRef = useRef<DeletedSnapshot | null>(null);
+
+  const lastDeletedRef = useRef<Participant | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  // Track Firebase Authentication & Admin role
   useEffect(() => {
-    savePoolState(poolState);
-  }, [poolState]);
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        if (active) {
+          setIsAdmin(false);
+          setAuthReady(true);
+        }
+        return;
+      }
+      checkIsAdminUser(currentUser)
+        .then((adminFlag) => {
+          if (active) {
+            setIsAdmin(adminFlag);
+            setAuthReady(true);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setIsAdmin(false);
+            setAuthReady(true);
+          }
+        });
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Subscribe in real time to public pool config & participants list
+  useEffect(() => {
+    if (!authReady) return;
+    setLiveStatus('loading');
+
+    const unsubConfig = subscribePoolConfig(
+      (cfg, exists) => {
+        setPoolExists(exists);
+        if (cfg) {
+          setPoolConfig(cfg);
+        }
+        setConfigLoaded(true);
+        setLiveStatus('live');
+      },
+      () => {
+        setConfigLoaded(true);
+        setLiveStatus('error');
+        showToast('Erro ao sincronizar configurações do bolão. Recarregue a página.');
+      }
+    );
+
+    const unsubParticipants = subscribeParticipants(
+      (items) => {
+        setParticipants(items);
+        setParticipantsLoaded(true);
+        setLiveStatus('live');
+      },
+      () => {
+        setParticipantsLoaded(true);
+        setLiveStatus('error');
+        showToast('Erro ao carregar participantes em tempo real. Recarregue a página.');
+      }
+    );
+
+    return () => {
+      unsubConfig();
+      unsubParticipants();
+    };
+  }, [authReady]);
 
   useEffect(() => {
     return () => {
@@ -75,169 +173,203 @@ export default function App() {
     }, durationMs);
   };
 
+  const getNextSortOrder = () =>
+    participants.reduce((max, p) => Math.max(max, p.sortOrder ?? 0), 0) + 1;
+
   const summary = useMemo(
-    () => calculatePoolSummary(poolState.participants, poolState.config.quotaValue),
-    [poolState.participants, poolState.config.quotaValue]
+    () => calculatePoolSummary(participants, poolConfig.quotaValue),
+    [participants, poolConfig.quotaValue]
   );
 
   const visibleParticipants = useMemo(
     () =>
-      filterAndSortParticipants(
-        poolState.participants,
-        filter,
-        searchQuery,
-        sortMode
-      ),
-    [poolState.participants, filter, searchQuery, sortMode]
+      filterAndSortParticipants(participants, filter, searchQuery, sortMode),
+    [participants, filter, searchQuery, sortMode]
   );
 
   const shareText = useMemo(
-    () => buildWhatsAppSummary(poolState.config, poolState.participants),
-    [poolState.config, poolState.participants]
+    () => buildWhatsAppSummary(poolConfig, participants),
+    [poolConfig, participants]
   );
 
-  const handleUpdateTitle = (title: string) => {
-    setPoolState((prev) => ({
-      ...prev,
-      config: { ...prev.config, title },
-    }));
+  const isLoading = !authReady || !configLoaded || !participantsLoaded;
+
+  const handleAdminSignOut = async () => {
+    try {
+      await signOut(auth);
+      showToast('Você saiu do modo administrador.');
+    } catch {
+      showToast('Não foi possível sair da conta agora.');
+    }
   };
 
-  const handleUpdateQuota = (quotaValue: number) => {
-    setPoolState((prev) => ({
-      ...prev,
-      config: { ...prev.config, quotaValue },
-    }));
+  const handleUpdateTitle = async (title: string) => {
+    if (!isAdmin || !user) return;
+    try {
+      await savePoolConfig({ ...poolConfig, title }, user.uid, poolExists);
+      showToast('Nome do bolão atualizado para todos!');
+    } catch {
+      showToast('Não foi possível salvar o nome do bolão.');
+    }
   };
 
-  const handleAddParticipant = (
+  const handleUpdateQuota = async (quotaValue: number) => {
+    if (!isAdmin || !user) return;
+    try {
+      await savePoolConfig({ ...poolConfig, quotaValue }, user.uid, poolExists);
+      showToast('Valor da cota atualizado em tempo real!');
+    } catch {
+      showToast('Não foi possível salvar o novo valor da cota.');
+    }
+  };
+
+  const handleSeedInitialList = async () => {
+    if (!isAdmin || !user) return;
+    setIsSeeding(true);
+    try {
+      await seedInitialPoolToFirestore(user.uid, poolExists);
+      showToast('Lista inicial com 41 participantes pagos publicada em tempo real!');
+    } catch {
+      showToast('Não foi possível importar a lista inicial.');
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
+  const handleAddParticipant = async (
     name: string,
     shares: number,
     status: PaymentStatus
   ) => {
-    const newPerson: Participant = {
-      id: createId(),
-      name,
-      shares: Math.max(1, Math.floor(shares)),
-      status,
-      createdAt: Date.now(),
-    };
-    setPoolState((prev) => ({
-      ...prev,
-      participants: [...prev.participants, newPerson],
-    }));
-    showToast(`${name} foi adicionado(a) na lista.`);
+    if (!isAdmin || !user) return;
+    try {
+      await createParticipantDoc(
+        name,
+        shares,
+        status,
+        getNextSortOrder(),
+        user.uid
+      );
+      showToast(`${name} foi adicionado(a) na lista.`);
+    } catch {
+      showToast('Não foi possível adicionar o participante.');
+    }
   };
 
-  const handleAddBulkParticipants = (names: string[]) => {
-    const now = Date.now();
-    const added: Participant[] = names.map((name, idx) => ({
-      id: createId(),
-      name,
-      shares: 1,
-      status: 'pending',
-      createdAt: now + idx,
-    }));
-    setPoolState((prev) => ({
-      ...prev,
-      participants: [...prev.participants, ...added],
-    }));
-    showToast(
-      `${added.length} ${added.length === 1 ? 'participante adicionado' : 'participantes adicionados'} como pendente.`
-    );
+  const handleAddBulkParticipants = async (names: string[]) => {
+    if (!isAdmin || !user) return;
+    try {
+      await createParticipantsBulk(names, getNextSortOrder(), user.uid);
+      showToast(
+        `${names.length} ${names.length === 1 ? 'participante adicionado' : 'participantes adicionados'} como pendente.`
+      );
+    } catch {
+      showToast('Não foi possível adicionar os nomes colados.');
+    }
   };
 
-  const handleToggleStatus = (id: string) => {
-    setPoolState((prev) => ({
-      ...prev,
-      participants: prev.participants.map((person) =>
-        person.id === id
-          ? {
-              ...person,
-              status: person.status === 'paid' ? 'pending' : 'paid',
-            }
-          : person
-      ),
-    }));
+  const handleToggleStatus = async (id: string) => {
+    if (!isAdmin || !user) return;
+    const target = participants.find((p) => p.id === id);
+    if (!target) return;
+    const nextStatus: PaymentStatus = target.status === 'paid' ? 'pending' : 'paid';
+    try {
+      await updateParticipantFields(id, { status: nextStatus }, user.uid);
+    } catch {
+      showToast('Não foi possível atualizar o status de pagamento.');
+    }
   };
 
-  const handleUpdateShares = (id: string, delta: number) => {
-    setPoolState((prev) => ({
-      ...prev,
-      participants: prev.participants.map((person) =>
-        person.id === id
-          ? { ...person, shares: Math.min(99, Math.max(1, person.shares + delta)) }
-          : person
-      ),
-    }));
+  const handleUpdateShares = async (id: string, delta: number) => {
+    if (!isAdmin || !user) return;
+    const target = participants.find((p) => p.id === id);
+    if (!target) return;
+    const nextShares = Math.min(99, Math.max(1, target.shares + delta));
+    if (nextShares === target.shares) return;
+    try {
+      await updateParticipantFields(id, { shares: nextShares }, user.uid);
+    } catch {
+      showToast('Não foi possível atualizar a quantidade de cotas.');
+    }
   };
 
-  const handleRename = (id: string, newName: string) => {
-    setPoolState((prev) => ({
-      ...prev,
-      participants: prev.participants.map((person) =>
-        person.id === id ? { ...person, name: newName } : person
-      ),
-    }));
+  const handleRename = async (id: string, newName: string) => {
+    if (!isAdmin || !user) return;
+    try {
+      await updateParticipantFields(id, { name: newName }, user.uid);
+    } catch {
+      showToast('Não foi possível editar o nome.');
+    }
   };
 
-  const handleDelete = (id: string) => {
-    const idx = poolState.participants.findIndex((p) => p.id === id);
-    if (idx === -1) return;
-    const removed = poolState.participants[idx];
-    lastDeletedRef.current = { participant: removed, index: idx };
-
-    setPoolState((prev) => ({
-      ...prev,
-      participants: prev.participants.filter((person) => person.id !== id),
-    }));
-    showToast(`“${removed.name}” foi removido(a).`, true, 8000);
+  const handleDelete = async (id: string) => {
+    if (!isAdmin || !user) return;
+    const target = participants.find((p) => p.id === id);
+    if (!target) return;
+    lastDeletedRef.current = target;
+    try {
+      await deleteParticipantDoc(id);
+      showToast(`“${target.name}” foi removido(a).`, true, 8000);
+    } catch {
+      lastDeletedRef.current = null;
+      showToast('Não foi possível excluir este participante.');
+    }
   };
 
-  const handleUndoDelete = () => {
+  const handleUndoDelete = async () => {
     const snapshot = lastDeletedRef.current;
-    if (!snapshot) return;
+    if (!snapshot || !isAdmin || !user) return;
     lastDeletedRef.current = null;
-
-    setPoolState((prev) => {
-      const next = [...prev.participants];
-      const safeIndex = Math.min(snapshot.index, next.length);
-      next.splice(safeIndex, 0, snapshot.participant);
-      return { ...prev, participants: next };
-    });
 
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     setToast(null);
+
+    try {
+      await createParticipantDoc(
+        snapshot.name,
+        snapshot.shares,
+        snapshot.status,
+        snapshot.sortOrder ?? getNextSortOrder(),
+        user.uid,
+        snapshot.id
+      );
+      showToast(`“${snapshot.name}” foi restaurado(a)!`);
+    } catch {
+      showToast('Não foi possível desfazer a exclusão.');
+    }
   };
 
-  const handleResetStatuses = () => {
-    setPoolState((prev) => ({
-      ...prev,
-      participants: prev.participants.map((person) => ({
-        ...person,
-        status: 'pending',
-      })),
-    }));
-    showToast('Todos os participantes voltaram para pendente.');
+  const handleResetStatuses = async () => {
+    if (!isAdmin || !user) return;
+    try {
+      await resetAllParticipantStatuses(participants, user.uid);
+      showToast('Todos os participantes voltaram para pendente.');
+    } catch {
+      showToast('Não foi possível resetar os pagamentos.');
+    }
   };
 
-  const handleClearAll = () => {
-    setPoolState((prev) => ({ ...prev, participants: [] }));
-    setFilter('all');
-    setSearchQuery('');
-    lastDeletedRef.current = null;
-    showToast('Lista limpa! Pronto para começar um novo bolão.');
+  const handleClearAll = async () => {
+    if (!isAdmin || !user) return;
+    try {
+      await clearAllParticipantDocs(participants);
+      setFilter('all');
+      setSearchQuery('');
+      lastDeletedRef.current = null;
+      showToast('Lista limpa! Pronto para começar um novo bolão.');
+    } catch {
+      showToast('Não foi possível limpar a lista.');
+    }
   };
 
   const handleCopyWhatsApp = async () => {
-    const text = shareText;
     let ok = false;
 
     try {
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(shareText);
         ok = true;
       }
     } catch {
@@ -246,7 +378,7 @@ export default function App() {
 
     if (!ok) {
       const helper = document.createElement('textarea');
-      helper.value = text;
+      helper.value = shareText;
       helper.setAttribute('readonly', 'true');
       helper.style.position = 'fixed';
       helper.style.opacity = '0';
@@ -272,7 +404,7 @@ export default function App() {
   const handleDownloadPdf = async () => {
     setIsExporting(true);
     try {
-      const file = await downloadReportPdf(poolState.config, poolState.participants);
+      const file = await downloadReportPdf(poolConfig, participants);
       setLastPdfFile(file);
       showToast('PDF para celular salvo com sucesso!');
     } catch {
@@ -285,11 +417,7 @@ export default function App() {
   const handleSharePdf = async () => {
     setIsExporting(true);
     try {
-      const result = await shareReportPdf(
-        poolState.config,
-        poolState.participants,
-        shareText
-      );
+      const result = await shareReportPdf(poolConfig, participants, shareText);
       setLastPdfFile(result.file);
       if (result.status === 'shared') {
         showToast('PDF compartilhado!');
@@ -306,12 +434,12 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
-    const csv = buildCsvContent(poolState.config, poolState.participants);
+    const csv = buildCsvContent(poolConfig, participants);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = buildReportFilename(poolState.config.title, 'csv');
+    link.download = buildReportFilename(poolConfig.title, 'csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -334,29 +462,41 @@ export default function App() {
     <div className="min-h-screen bg-[#f4f7f5] px-4 py-6 sm:px-6 sm:py-8">
       <main className="mx-auto max-w-[1180px] space-y-6">
         <HeroHeader
-          config={poolState.config}
+          config={poolConfig}
+          isAdmin={isAdmin}
+          authReady={authReady}
+          hasSignedInUser={Boolean(user)}
+          adminEmail={user?.email ?? null}
+          liveStatus={liveStatus}
           onUpdateTitle={handleUpdateTitle}
           onUpdateQuota={handleUpdateQuota}
+          onOpenAdminModal={() => setAdminModalOpen(true)}
+          onSignOut={handleAdminSignOut}
         />
 
         <SummaryStrip summary={summary} />
 
-        <AddParticipantBar
-          participants={poolState.participants}
-          quotaValue={poolState.config.quotaValue}
-          onAddParticipant={handleAddParticipant}
-          onAddBulkParticipants={handleAddBulkParticipants}
-        />
+        {isAdmin && (
+          <AddParticipantBar
+            participants={participants}
+            quotaValue={poolConfig.quotaValue}
+            onAddParticipant={handleAddParticipant}
+            onAddBulkParticipants={handleAddBulkParticipants}
+          />
+        )}
 
         <ParticipantTable
-          participants={poolState.participants}
+          participants={participants}
           visibleParticipants={visibleParticipants}
-          quotaValue={poolState.config.quotaValue}
+          quotaValue={poolConfig.quotaValue}
           filter={filter}
           searchQuery={searchQuery}
           sortMode={sortMode}
           paidCount={summary.paidCount}
           pendingCount={summary.pendingCount}
+          isAdmin={isAdmin}
+          isLoading={isLoading}
+          isSeeding={isSeeding}
           onFilterChange={setFilter}
           onSearchChange={setSearchQuery}
           onSortChange={setSortMode}
@@ -364,12 +504,14 @@ export default function App() {
           onUpdateShares={handleUpdateShares}
           onRename={handleRename}
           onDelete={handleDelete}
+          onSeedInitialList={handleSeedInitialList}
         />
 
         <UtilityBar
-          participantCount={poolState.participants.length}
+          participantCount={participants.length}
           copied={copied}
           isExporting={isExporting}
+          isAdmin={isAdmin}
           onDownloadPdf={handleDownloadPdf}
           onSharePdf={handleSharePdf}
           onOpenPreview={() => setPreviewModalOpen(true)}
@@ -380,33 +522,35 @@ export default function App() {
         />
       </main>
 
+      <AdminAuthModal
+        open={adminModalOpen}
+        user={user}
+        isAdmin={isAdmin}
+        onClose={() => setAdminModalOpen(false)}
+        onAuthSuccess={() => {
+          setAdminModalOpen(false);
+        }}
+      />
+
       <ExportPreviewModal
         open={previewModalOpen}
-        config={poolState.config}
-        participants={poolState.participants}
+        config={poolConfig}
+        participants={participants}
         isExporting={isExporting}
         onClose={() => setPreviewModalOpen(false)}
         onDownloadPdf={handleDownloadPdf}
         onSharePdf={handleSharePdf}
       />
 
-      <ShareModal
-        open={shareModalOpen}
-        title={poolState.config.title}
-        shareText={shareText}
-        pdfFile={lastPdfFile}
-        copied={copied}
-        onCopyText={handleCopyWhatsApp}
-        onClose={() => setShareModalOpen(false)}
-      />
-
-      <ConfirmModal
-        open={resetModalOpen}
-        participantCount={poolState.participants.length}
-        onClose={() => setResetModalOpen(false)}
-        onResetStatuses={handleResetStatuses}
-        onClearAll={handleClearAll}
-      />
+      {isAdmin && (
+        <ConfirmModal
+          open={resetModalOpen}
+          participantCount={participants.length}
+          onClose={() => setResetModalOpen(false)}
+          onResetStatuses={handleResetStatuses}
+          onClearAll={handleClearAll}
+        />
+      )}
 
       {toast && (
         <UndoToast

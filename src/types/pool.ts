@@ -9,6 +9,7 @@ export interface Participant {
   name: string;
   shares: number;
   status: PaymentStatus;
+  sortOrder?: number;
   createdAt: number;
 }
 

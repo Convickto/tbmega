@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'daniel.cj.melo@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // ---- Validation Blueprints (synchronized with firebase-blueprint.json) ----
+    function isValidPool(data) {
+      return data.keys().hasAll(['title', 'drawYear', 'quotaValue', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['title', 'drawYear', 'quotaValue', 'updatedAt', 'updatedBy'])
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 60
+        && data.drawYear is string
+        && data.drawYear.size() == 4
+        && data.drawYear.matches('^[0-9]{4}$')
+        && (data.quotaValue is number)
+        && data.quotaValue > 0
+        && data.quotaValue <= 100000
+        && data.updatedAt is timestamp
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 1
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll(['name', 'shares', 'status', 'sortOrder', 'createdAt', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['name', 'shares', 'status', 'sortOrder', 'createdAt', 'updatedAt', 'updatedBy'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.shares is int
+        && data.shares >= 1
+        && data.shares <= 99
+        && data.status is string
+        && data.status in ['paid', 'pending']
+        && data.sortOrder is int
+        && data.sortOrder >= 0
+        && data.sortOrder <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 1
+        && data.updatedBy.size() <= 128
+        && data.updatedBy == request.auth.uid;
+    }
+
+    // ---- Startup connection check (read-only single doc, no data stored) ----
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Admin role registry (no client writes) ----
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Main public pool configuration (public read, admin-only write) ----
+    match /pools/{poolId} {
+      allow get: if isValidId(poolId) && poolId == 'main';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(poolId)
+        && poolId == 'main'
+        && isValidPool(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(poolId)
+        && poolId == 'main'
+        && isValidPool(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt', 'updatedBy'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['drawYear', 'updatedAt', 'updatedBy'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['quotaValue', 'updatedAt', 'updatedBy'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'drawYear', 'quotaValue', 'updatedAt', 'updatedBy'])
+          )
+        );
+
+      allow delete: if false;
+
+      // ---- Participants subcollection (public read for real-time visitor view, admin-only write) ----
+      match /participants/{participantId} {
+        allow get: if isValidId(poolId) && poolId == 'main' && isValidId(participantId);
+        allow list: if poolId == 'main';
+
+        allow create: if isSignedIn()
+          && isValidId(poolId)
+          && poolId == 'main'
+          && isValidId(participantId)
+          && isValidParticipant(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAdmin();
+
+        allow update: if isSignedIn()
+          && isValidId(poolId)
+          && poolId == 'main'
+          && isValidId(participantId)
+          && isValidParticipant(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['shares', 'updatedAt', 'updatedBy'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt', 'updatedBy'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shares', 'status', 'sortOrder', 'updatedAt', 'updatedBy'])
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(poolId)
+          && poolId == 'main'
+          && isValidId(participantId)
+          && isAdmin();
+      }
+    }
+  }
+}

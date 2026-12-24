@@ -1,0 +1,118 @@
+{
+  "entities": {
+    "Pool": {
+      "title": "Pool",
+      "description": "Configuração pública do bolão da Mega da Virada (sem dados pessoais sensíveis).",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Nome exibido no cabeçalho do bolão.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "drawYear": {
+          "type": "string",
+          "description": "Ano do sorteio da Mega da Virada.",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "quotaValue": {
+          "type": "number",
+          "description": "Valor unitário de cada cota em reais (BRL)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na última atualização."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID do administrador que fez a última alteração.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": ["title", "drawYear", "quotaValue", "updatedAt", "updatedBy"]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Participante listado no checklist público do bolão (apenas nome de exibição, cotas e status).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Nome ou apelido do participante exibido na lista.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "shares": {
+          "type": "integer",
+          "description": "Quantidade de cotas do participante (1 a 99)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Situação de pagamento da cota.",
+          "enum": ["paid", "pending"]
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Ordem numérica estável de inserção na lista."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de criação do servidor (imutável)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de última atualização do servidor."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID do administrador que criou ou alterou o registro.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "name",
+        "shares",
+        "status",
+        "sortOrder",
+        "createdAt",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Documento de controle de administradores extras (somente gerenciado fora do cliente).",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "Papel administrativo.",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/pools/{poolId}": {
+      "schema": { "$ref": "#/entities/Pool" },
+      "description": "Documento único 'main' com título, ano e valor da cota do bolão. Leitura pública; escrita restrita ao administrador."
+    },
+    "/pools/{poolId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Subcoleção de participantes do bolão 'main'. Leitura pública em tempo real; criação, edição e exclusão restritas ao administrador."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Registro opcional de UIDs de administradores. Leitura restrita ao próprio usuário ou admin; nenhuma escrita pelo cliente."
+    }
+  }
+}

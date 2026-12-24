@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   Check,
   Clock,
+  Loader2,
   Minus,
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +23,9 @@ interface ParticipantTableProps {
   sortMode: SortMode;
   paidCount: number;
   pendingCount: number;
+  isAdmin: boolean;
+  isLoading: boolean;
+  isSeeding: boolean;
   onFilterChange: (mode: FilterMode) => void;
   onSearchChange: (query: string) => void;
   onSortChange: (mode: SortMode) => void;
@@ -28,6 +33,7 @@ interface ParticipantTableProps {
   onUpdateShares: (id: string, delta: number) => void;
   onRename: (id: string, newName: string) => void;
   onDelete: (id: string) => void;
+  onSeedInitialList: () => void;
 }
 
 export function ParticipantTable({
@@ -39,6 +45,9 @@ export function ParticipantTable({
   sortMode,
   paidCount,
   pendingCount,
+  isAdmin,
+  isLoading,
+  isSeeding,
   onFilterChange,
   onSearchChange,
   onSortChange,
@@ -46,16 +55,22 @@ export function ParticipantTable({
   onUpdateShares,
   onRename,
   onDelete,
+  onSeedInitialList,
 }: ParticipantTableProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
   const startEditing = (person: Participant) => {
+    if (!isAdmin) return;
     setEditingId(person.id);
     setEditDraft(person.name);
   };
 
   const commitEditing = (id: string) => {
+    if (!isAdmin) {
+      setEditingId(null);
+      return;
+    }
     const cleaned = editDraft.trim().replace(/\s+/g, ' ');
     if (cleaned.length >= 2) {
       onRename(id, cleaned);
@@ -165,15 +180,40 @@ export function ParticipantTable({
         </div>
       </div>
 
-      {participants.length === 0 ? (
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-[#355446]">
+          <Loader2 className="h-7 w-7 animate-spin text-[#065f46]" aria-hidden="true" />
+          <p className="text-base font-semibold">Carregando lista atualizada…</p>
+        </div>
+      ) : participants.length === 0 ? (
         <div className="px-6 py-16 text-center">
           <p className="font-display text-xl font-bold text-[#0d2419]">
             A lista ainda está vazia
           </p>
-          <p className="mx-auto mt-2 max-w-md text-base text-[#496356]">
-            Use o campo acima para digitar o primeiro participante do bolão ou clique em{' '}
-            <strong className="font-semibold text-[#0d2419]">Colar vários nomes</strong>.
-          </p>
+          {isAdmin ? (
+            <>
+              <p className="mx-auto mt-2 max-w-md text-base text-[#496356]">
+                Use o campo acima para cadastrar participantes ou importe de uma vez os 41 nomes já pagos.
+              </p>
+              <button
+                type="button"
+                onClick={onSeedInitialList}
+                disabled={isSeeding}
+                className="mt-5 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#065f46] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#047857] disabled:opacity-60"
+              >
+                {isSeeding ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                )}
+                Importar lista inicial (41 pagos)
+              </button>
+            </>
+          ) : (
+            <p className="mx-auto mt-2 max-w-md text-base text-[#496356]">
+              Assim que o administrador publicar a lista do bolão, os nomes aparecerão aqui automaticamente.
+            </p>
+          )}
         </div>
       ) : visibleParticipants.length === 0 ? (
         <div className="px-6 py-14 text-center">
@@ -214,17 +254,19 @@ export function ParticipantTable({
                     Valor
                   </th>
                   <th scope="col" className="w-52 px-4 py-3.5 text-center">
-                    Status (clique p/ mudar)
+                    {isAdmin ? 'Status (clique p/ mudar)' : 'Status'}
                   </th>
-                  <th scope="col" className="no-print w-24 px-5 py-3.5 text-right">
-                    Excluir
-                  </th>
+                  {isAdmin && (
+                    <th scope="col" className="no-print w-24 px-5 py-3.5 text-right">
+                      Excluir
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4ebe6]">
                 {visibleParticipants.map((person, index) => {
                   const isPaid = person.status === 'paid';
-                  const isEditing = editingId === person.id;
+                  const isEditing = isAdmin && editingId === person.id;
                   const amount = person.shares * quotaValue;
 
                   return (
@@ -262,7 +304,7 @@ export function ParticipantTable({
                                 if (e.key === 'Escape') cancelEditing();
                               }}
                               autoFocus
-                              maxLength={70}
+                              maxLength={60}
                               className="min-h-[40px] w-full max-w-sm rounded-lg border-2 border-[#047857] bg-white px-3 text-base font-semibold text-[#0d2419] focus:outline-none"
                             />
                             <button
@@ -290,41 +332,47 @@ export function ParticipantTable({
                             >
                               {person.name}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => startEditing(person)}
-                              aria-label={`Editar nome de ${person.name}`}
-                              title="Editar nome"
-                              className="no-print inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#587366] transition-colors hover:bg-[#e1ebe5] hover:text-[#0d2419]"
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => startEditing(person)}
+                                aria-label={`Editar nome de ${person.name}`}
+                                title="Editar nome"
+                                className="no-print inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#587366] transition-colors hover:bg-[#e1ebe5] hover:text-[#0d2419]"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>
 
                       <td className="px-4 py-3.5">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateShares(person.id, -1)}
-                            disabled={person.shares <= 1}
-                            aria-label={`Remover 1 cota de ${person.name}`}
-                            className="no-print inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#c6d3cb] bg-white text-[#1d3b2e] transition-colors hover:bg-[#eaf1ed] disabled:cursor-not-allowed disabled:opacity-35"
-                          >
-                            <Minus className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateShares(person.id, -1)}
+                              disabled={person.shares <= 1}
+                              aria-label={`Remover 1 cota de ${person.name}`}
+                              className="no-print inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#c6d3cb] bg-white text-[#1d3b2e] transition-colors hover:bg-[#eaf1ed] disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                           <span className="font-mono tabular-nums min-w-[2rem] text-center text-base font-bold text-[#0d2419]">
                             {person.shares}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateShares(person.id, 1)}
-                            aria-label={`Adicionar 1 cota para ${person.name}`}
-                            className="no-print inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#c6d3cb] bg-white text-[#1d3b2e] transition-colors hover:bg-[#eaf1ed]"
-                          >
-                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateShares(person.id, 1)}
+                              aria-label={`Adicionar 1 cota para ${person.name}`}
+                              className="no-print inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#c6d3cb] bg-white text-[#1d3b2e] transition-colors hover:bg-[#eaf1ed]"
+                            >
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </td>
 
@@ -333,46 +381,70 @@ export function ParticipantTable({
                       </td>
 
                       <td className="px-4 py-3.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onToggleStatus(person.id)}
-                          aria-pressed={isPaid}
-                          aria-label={
-                            isPaid
-                              ? `${person.name} está pago. Clique para voltar para pendente`
-                              : `${person.name} está pendente. Clique para marcar como pago`
-                          }
-                          className={`inline-flex min-h-[44px] w-full max-w-[168px] items-center justify-center gap-2 rounded-lg border-2 px-4 py-2 text-sm font-bold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
-                            isPaid
-                              ? 'border-[#047857] bg-[#047857] text-white hover:bg-[#065f46]'
-                              : 'border-[#d97706] bg-[#fffbeb] text-[#92400e] hover:bg-[#fef3c7]'
-                          }`}
-                        >
-                          {isPaid ? (
-                            <>
-                              <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
-                              PAGO
-                            </>
-                          ) : (
-                            <>
-                              <Clock className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
-                              PENDENTE
-                            </>
-                          )}
-                        </button>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => onToggleStatus(person.id)}
+                            aria-pressed={isPaid}
+                            aria-label={
+                              isPaid
+                                ? `${person.name} está pago. Clique para voltar para pendente`
+                                : `${person.name} está pendente. Clique para marcar como pago`
+                            }
+                            className={`inline-flex min-h-[44px] w-full max-w-[168px] items-center justify-center gap-2 rounded-lg border-2 px-4 py-2 text-sm font-bold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
+                              isPaid
+                                ? 'border-[#047857] bg-[#047857] text-white hover:bg-[#065f46]'
+                                : 'border-[#d97706] bg-[#fffbeb] text-[#92400e] hover:bg-[#fef3c7]'
+                            }`}
+                          >
+                            {isPaid ? (
+                              <>
+                                <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
+                                PAGO
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                                PENDENTE
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span
+                            className={`inline-flex min-h-[40px] w-full max-w-[156px] items-center justify-center gap-2 rounded-lg border-2 px-4 py-1.5 text-sm font-bold tracking-wide whitespace-nowrap ${
+                              isPaid
+                                ? 'border-[#047857] bg-[#047857] text-white'
+                                : 'border-[#d97706] bg-[#fffbeb] text-[#92400e]'
+                            }`}
+                          >
+                            {isPaid ? (
+                              <>
+                                <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
+                                PAGO
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                                PENDENTE
+                              </>
+                            )}
+                          </span>
+                        )}
                       </td>
 
-                      <td className="no-print px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onDelete(person.id)}
-                          aria-label={`Excluir ${person.name}`}
-                          title={`Excluir ${person.name}`}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-transparent text-[#6f5a5a] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </td>
+                      {isAdmin && (
+                        <td className="no-print px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => onDelete(person.id)}
+                            aria-label={`Excluir ${person.name}`}
+                            title={`Excluir ${person.name}`}
+                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-transparent text-[#6f5a5a] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -384,7 +456,7 @@ export function ParticipantTable({
           <ul className="divide-y divide-[#dce4df] md:hidden">
             {visibleParticipants.map((person, index) => {
               const isPaid = person.status === 'paid';
-              const isEditing = editingId === person.id;
+              const isEditing = isAdmin && editingId === person.id;
               const amount = person.shares * quotaValue;
 
               return (
@@ -411,6 +483,7 @@ export function ParticipantTable({
                             value={editDraft}
                             onChange={(e) => setEditDraft(e.target.value)}
                             autoFocus
+                            maxLength={60}
                             className="min-h-[44px] w-full rounded-lg border-2 border-[#047857] bg-white px-3 text-base font-semibold text-[#0d2419]"
                           />
                           <div className="flex gap-2">
@@ -449,7 +522,7 @@ export function ParticipantTable({
                       )}
                     </div>
 
-                    {!isEditing && (
+                    {isAdmin && !isEditing && (
                       <div className="no-print flex shrink-0 items-center gap-1">
                         <button
                           type="button"
@@ -469,55 +542,79 @@ export function ParticipantTable({
                         </button>
                       </div>
                     )}
+
+                    {!isAdmin && (
+                      <span
+                        className={`inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border-2 px-3 py-1 text-xs font-bold tracking-wide whitespace-nowrap ${
+                          isPaid
+                            ? 'border-[#047857] bg-[#047857] text-white'
+                            : 'border-[#d97706] bg-[#fffbeb] text-[#92400e]'
+                        }`}
+                      >
+                        {isPaid ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
+                            PAGO
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
+                            PENDENTE
+                          </>
+                        )}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-2.5">
-                    <div className="no-print inline-flex min-h-[44px] items-center rounded-lg border border-[#c6d3cb] bg-[#f8fbf9] px-1">
+                  {isAdmin && (
+                    <div className="flex items-center gap-2.5">
+                      <div className="no-print inline-flex min-h-[44px] items-center rounded-lg border border-[#c6d3cb] bg-[#f8fbf9] px-1">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateShares(person.id, -1)}
+                          disabled={person.shares <= 1}
+                          aria-label={`Remover 1 cota de ${person.name}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[#0d2419] disabled:opacity-35"
+                        >
+                          <Minus className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <span className="font-mono tabular-nums min-w-[2rem] text-center text-base font-bold">
+                          {person.shares}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateShares(person.id, 1)}
+                          aria-label={`Adicionar 1 cota para ${person.name}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[#0d2419]"
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => onUpdateShares(person.id, -1)}
-                        disabled={person.shares <= 1}
-                        aria-label={`Remover 1 cota de ${person.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[#0d2419] disabled:opacity-35"
+                        onClick={() => onToggleStatus(person.id)}
+                        aria-pressed={isPaid}
+                        className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border-2 px-4 py-2 text-sm font-bold tracking-wide transition-colors ${
+                          isPaid
+                            ? 'border-[#047857] bg-[#047857] text-white'
+                            : 'border-[#d97706] bg-[#fffbeb] text-[#92400e]'
+                        }`}
                       >
-                        <Minus className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <span className="font-mono tabular-nums min-w-[2rem] text-center text-base font-bold">
-                        {person.shares}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateShares(person.id, 1)}
-                        aria-label={`Adicionar 1 cota para ${person.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[#0d2419]"
-                      >
-                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        {isPaid ? (
+                          <>
+                            <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
+                            PAGO
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                            PENDENTE
+                          </>
+                        )}
                       </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onToggleStatus(person.id)}
-                      aria-pressed={isPaid}
-                      className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border-2 px-4 py-2 text-sm font-bold tracking-wide transition-colors ${
-                        isPaid
-                          ? 'border-[#047857] bg-[#047857] text-white'
-                          : 'border-[#d97706] bg-[#fffbeb] text-[#92400e]'
-                      }`}
-                    >
-                      {isPaid ? (
-                        <>
-                          <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
-                          PAGO
-                        </>
-                      ) : (
-                        <>
-                          <Clock className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
-                          PENDENTE
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  )}
                 </li>
               );
             })}

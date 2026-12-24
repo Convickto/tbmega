@@ -14,6 +14,7 @@ interface UtilityBarProps {
   participantCount: number;
   copied: boolean;
   isExporting: boolean;
+  isAdmin: boolean;
   onDownloadPdf: () => void;
   onSharePdf: () => void;
   onOpenPreview: () => void;
@@ -27,6 +28,7 @@ export function UtilityBar({
   participantCount,
   copied,
   isExporting,
+  isAdmin,
   onDownloadPdf,
   onSharePdf,
   onOpenPreview,
@@ -136,15 +138,17 @@ export function UtilityBar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenResetModal}
-          disabled={!hasPeople}
-          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#e3c7c7] bg-white px-4 py-2 text-sm font-semibold text-[#8c2323] transition-colors hover:bg-red-50 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <RotateCcw className="h-4 w-4" aria-hidden="true" />
-          Zerar ou limpar lista
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={onOpenResetModal}
+            disabled={!hasPeople}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#e3c7c7] bg-white px-4 py-2 text-sm font-semibold text-[#8c2323] transition-colors hover:bg-red-50 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            Zerar ou limpar lista
+          </button>
+        )}
       </div>
     </footer>
   );
