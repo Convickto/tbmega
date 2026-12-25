@@ -67,7 +67,7 @@ export default function App() {
 
   const [filter, setFilter] = useState<FilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('order');
+  const [sortMode, setSortMode] = useState<SortMode>('name');
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -187,9 +187,14 @@ export default function App() {
     [participants, filter, searchQuery, sortMode]
   );
 
+  const exportParticipants = useMemo(
+    () => filterAndSortParticipants(participants, 'all', '', 'name'),
+    [participants]
+  );
+
   const shareText = useMemo(
-    () => buildWhatsAppSummary(poolConfig, participants),
-    [poolConfig, participants]
+    () => buildWhatsAppSummary(poolConfig, exportParticipants),
+    [poolConfig, exportParticipants]
   );
 
   const isLoading = !authReady || !configLoaded || !participantsLoaded;
@@ -404,7 +409,7 @@ export default function App() {
   const handleDownloadPdf = async () => {
     setIsExporting(true);
     try {
-      const file = await downloadReportPdf(poolConfig, participants);
+      const file = await downloadReportPdf(poolConfig, exportParticipants);
       setLastPdfFile(file);
       showToast('PDF para celular salvo com sucesso!');
     } catch {
@@ -417,7 +422,7 @@ export default function App() {
   const handleSharePdf = async () => {
     setIsExporting(true);
     try {
-      const result = await shareReportPdf(poolConfig, participants, shareText);
+      const result = await shareReportPdf(poolConfig, exportParticipants, shareText);
       setLastPdfFile(result.file);
       if (result.status === 'shared') {
         showToast('PDF compartilhado!');
@@ -434,7 +439,7 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
-    const csv = buildCsvContent(poolConfig, participants);
+    const csv = buildCsvContent(poolConfig, exportParticipants);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -535,7 +540,7 @@ export default function App() {
       <ExportPreviewModal
         open={previewModalOpen}
         config={poolConfig}
-        participants={participants}
+        participants={exportParticipants}
         isExporting={isExporting}
         onClose={() => setPreviewModalOpen(false)}
         onDownloadPdf={handleDownloadPdf}

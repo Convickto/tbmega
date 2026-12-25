@@ -70295,7 +70295,7 @@ function le() {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-pHyu4pzK.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [], import.meta.url)).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-p5DkCRqo.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [], import.meta.url)).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -71462,7 +71462,7 @@ function le() {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-BDStU_ps.js"), [], import.meta.url)).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DLCOtQ-S.js"), [], import.meta.url)).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -75607,16 +75607,16 @@ function ParticipantTable({ participants, visibleParticipants, quotaValue, filte
 						className: "min-h-[42px] rounded-lg border border-[#b9c9bf] bg-white px-3 text-sm font-semibold text-[#0d2419] focus:border-[#047857] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#047857]/30",
 						children: [
 							/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+								value: "name",
+								children: "Alfabética (A-Z)"
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("option", {
 								value: "order",
 								children: "Da lista"
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsx("option", {
 								value: "pending-first",
 								children: "Pendentes primeiro"
-							}),
-							/* @__PURE__ */ import_jsx_runtime.jsx("option", {
-								value: "name",
-								children: "Alfabética (A-Z)"
 							})
 						]
 					})]
@@ -76612,7 +76612,7 @@ function App() {
 	const [isSeeding, setIsSeeding] = import_react.useState(false);
 	const [filter, setFilter] = import_react.useState("all");
 	const [searchQuery, setSearchQuery] = import_react.useState("");
-	const [sortMode, setSortMode] = import_react.useState("order");
+	const [sortMode, setSortMode] = import_react.useState("name");
 	const [resetModalOpen, setResetModalOpen] = import_react.useState(false);
 	const [previewModalOpen, setPreviewModalOpen] = import_react.useState(false);
 	const [shareModalOpen, setShareModalOpen] = import_react.useState(false);
@@ -76701,7 +76701,8 @@ function App() {
 		searchQuery,
 		sortMode
 	]);
-	const shareText = import_react.useMemo(() => buildWhatsAppSummary(poolConfig, participants), [poolConfig, participants]);
+	const exportParticipants = import_react.useMemo(() => filterAndSortParticipants(participants, "all", "", "name"), [participants]);
+	const shareText = import_react.useMemo(() => buildWhatsAppSummary(poolConfig, exportParticipants), [poolConfig, exportParticipants]);
 	const isLoading = !authReady || !configLoaded || !participantsLoaded;
 	const handleAdminSignOut = async () => {
 		try {
@@ -76877,7 +76878,7 @@ function App() {
 	const handleDownloadPdf = async () => {
 		setIsExporting(true);
 		try {
-			const file = await downloadReportPdf(poolConfig, participants);
+			const file = await downloadReportPdf(poolConfig, exportParticipants);
 			setLastPdfFile(file);
 			showToast("PDF para celular salvo com sucesso!");
 		} catch {
@@ -76889,7 +76890,7 @@ function App() {
 	const handleSharePdf = async () => {
 		setIsExporting(true);
 		try {
-			const result = await shareReportPdf(poolConfig, participants, shareText);
+			const result = await shareReportPdf(poolConfig, exportParticipants, shareText);
 			setLastPdfFile(result.file);
 			if (result.status === "shared") showToast("PDF compartilhado!");
 			else if (result.status === "fallback") {
@@ -76904,7 +76905,7 @@ function App() {
 		}
 	};
 	const handleExportCsv = () => {
-		const csv = buildCsvContent(poolConfig, participants);
+		const csv = buildCsvContent(poolConfig, exportParticipants);
 		const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
@@ -76999,7 +77000,7 @@ function App() {
 			/* @__PURE__ */ import_jsx_runtime.jsx(ExportPreviewModal, {
 				open: previewModalOpen,
 				config: poolConfig,
-				participants,
+				participants: exportParticipants,
 				isExporting,
 				onClose: () => setPreviewModalOpen(false),
 				onDownloadPdf: handleDownloadPdf,

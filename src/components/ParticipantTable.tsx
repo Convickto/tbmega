@@ -172,9 +172,9 @@ export function ParticipantTable({
               onChange={(e) => onSortChange(e.target.value as SortMode)}
               className="min-h-[42px] rounded-lg border border-[#b9c9bf] bg-white px-3 text-sm font-semibold text-[#0d2419] focus:border-[#047857] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#047857]/30"
             >
+              <option value="name">Alfabética (A-Z)</option>
               <option value="order">Da lista</option>
               <option value="pending-first">Pendentes primeiro</option>
-              <option value="name">Alfabética (A-Z)</option>
             </select>
           </div>
         </div>
